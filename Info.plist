@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Localisation -->
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>RandoSki utilise votre position pour enregistrer votre parcours de ski et calculer la distance, le dénivelé et votre vitesse.</string>
+    
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>RandoSki utilise votre position pour enregistrer votre parcours de ski en continu.</string>
+    
+    <!-- Modes background -->
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>location</string>
+        <string>workout-processing</string>
+    </array>
+    
+    <!-- HealthKit -->
+    <key>NSHealthShareUsageDescription</key>
+    <string>RandoSki souhaite lire vos données de santé pour afficher votre fréquence cardiaque pendant l'activité.</string>
+    
+    <key>NSHealthUpdateUsageDescription</key>
+    <string>RandoSki souhaite enregistrer vos séances de ski dans l'app Santé.</string>
+</dict>
+</plist>

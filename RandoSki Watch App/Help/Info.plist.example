@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Description pour la lecture des données de santé -->
+	<key>NSHealthShareUsageDescription</key>
+	<string>RandoSki a besoin d'accéder à vos données de santé pour afficher votre fréquence cardiaque pendant vos sorties ski.</string>
+	
+	<!-- Description pour l'écriture des données de santé -->
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>RandoSki a besoin d'enregistrer vos séances de ski dans l'app Santé pour suivre vos activités.</string>
+</dict>
+</plist>
