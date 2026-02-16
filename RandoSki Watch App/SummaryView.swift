@@ -14,6 +14,13 @@ struct SummaryView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 10) {
+                // Titre
+                Text("Résumé")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.orange)
+                    .textCase(.uppercase)
+                    .padding(.top, 4)
+                
                 // Grid de stats
                 LazyVGrid(columns: [
                     GridItem(.flexible(), spacing: 6),
@@ -67,6 +74,7 @@ struct SummaryView: View {
                         unit: "kcal"
                     )
                 }
+                .padding(.horizontal, 14)
                 
                 // Bouton OK
                 Button(action: onDone) {
@@ -79,11 +87,14 @@ struct SummaryView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 20))
                 }
                 .buttonStyle(.plain)
+                .padding(.horizontal, 14)
                 .padding(.top, 8)
+                .padding(.bottom, 20)
             }
-            .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
+        .navigationTitle("Résumé")
+        .navigationBarTitleDisplayMode(.inline)
     }
     
     private func summaryCard(label: String, value: String, color: Color, unit: String?) -> some View {
