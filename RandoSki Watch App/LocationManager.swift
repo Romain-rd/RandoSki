@@ -8,6 +8,14 @@
 import Foundation
 import CoreLocation
 
+/// LocationManager gère le tracking GPS avec protections contre les données aberrantes :
+/// - Filtrage des positions imprécises (précision horizontale > 50m)
+/// - Rejet des sauts de distance > 100m
+/// - Validation de la précision verticale (< 20m pour les altitudes)
+/// - Seuil de 2m pour le bruit GPS sur les dénivelés
+/// - Filtrage des altitudes aberrantes (Δ > 50m ou taux > 2000 m/h)
+/// - Lissage des vitesses de montée avec moyennes glissantes
+/// - Rejet des vitesses extrêmes (< -1500 ou > 1500 m/h)
 @Observable
 class LocationManager: NSObject {
     private let locationManager = CLLocationManager()
@@ -38,6 +46,9 @@ class LocationManager: NSObject {
     
     // Tracé GPS
     var locationPoints: [CLLocation] = []
+    
+    // Historique d'altitude pour calcul de vitesse de montée
+    private var altitudeHistory: [(timestamp: Date, altitude: Double)] = []
     
     // État du GPS
     var isTracking = false
@@ -176,6 +187,7 @@ class LocationManager: NSObject {
         minAltitude = 9999.0
         maxSpeed = 0.0
         locationPoints.removeAll()
+        altitudeHistory.removeAll()
         previousLocation = nil
         gpsErrorMessage = nil
         
@@ -203,6 +215,39 @@ class LocationManager: NSObject {
         
         // Ajouter au tracé
         locationPoints.append(location)
+        
+        // 🛡️ OPTION 1 : Filtrer les altitudes aberrantes avant de les ajouter à l'historique
+        // Ne stocker que les altitudes précises et réalistes
+        if location.verticalAccuracy > 0 && location.verticalAccuracy < 20 {
+            // Vérifier que le changement d'altitude est réaliste
+            var shouldAddToHistory = true
+            
+            if let lastAltitudeEntry = altitudeHistory.last {
+                let altitudeChange = abs(location.altitude - lastAltitudeEntry.altitude)
+                let timeElapsed = location.timestamp.timeIntervalSince(lastAltitudeEntry.timestamp)
+                
+                // Rejeter si le changement d'altitude est trop important (> 50m en une seule mesure)
+                // ou si le taux de montée est irréaliste (> 2000 m/h = erreur GPS évidente)
+                if altitudeChange > 50 {
+                    print("⚠️ Altitude aberrante ignorée: Δ\(String(format: "%.0f", altitudeChange))m")
+                    shouldAddToHistory = false
+                } else if timeElapsed > 0 {
+                    let ratePerHour = (altitudeChange / timeElapsed) * 3600
+                    if ratePerHour > 2000 {
+                        print("⚠️ Altitude aberrante ignorée: \(String(format: "%.0f", ratePerHour))m/h")
+                        shouldAddToHistory = false
+                    }
+                }
+            }
+            
+            if shouldAddToHistory {
+                altitudeHistory.append((timestamp: location.timestamp, altitude: location.altitude))
+            }
+        }
+        
+        // Nettoyer l'historique des entrées trop anciennes (> 20 minutes)
+        let twentyMinutesAgo = Date().addingTimeInterval(-20 * 60)
+        altitudeHistory.removeAll { $0.timestamp < twentyMinutesAgo }
         
         // GPS prêt après la première position valide
         if !isGPSReady {
@@ -345,6 +390,90 @@ class LocationManager: NSObject {
     /// Vitesse formatée
     var speedFormatted: String {
         String(format: "%.1f", speedKmh)
+    }
+    
+    // MARK: - Vitesse de montée
+    
+    /// Calcule la vitesse de montée sur une période donnée (en m/h)
+    /// - Parameter minutes: Nombre de minutes à considérer (ex: 5 ou 15)
+    /// - Returns: Vitesse de montée en mètres par heure, ou nil si pas assez de données
+    func climbingRate(overLastMinutes minutes: Int) -> Double? {
+        guard !altitudeHistory.isEmpty else { return nil }
+        
+        // Vérifier qu'on a au moins la durée demandée (avec une tolérance de 90%)
+        let requiredDuration = Double(minutes) * 60.0 * 0.9 // 90% de la durée demandée
+        
+        guard let oldestEntry = altitudeHistory.first else { return nil }
+        
+        let actualDuration = Date().timeIntervalSince(oldestEntry.timestamp)
+        
+        // Si on n'a pas assez d'historique, ne rien afficher
+        guard actualDuration >= requiredDuration else {
+            return nil
+        }
+        
+        // 🛡️ OPTION 2 : Lisser les données avec une moyenne glissante
+        // Au lieu de prendre un seul point, on prend une fenêtre de temps
+        let targetDate = Date().addingTimeInterval(-Double(minutes) * 60)
+        
+        // Fenêtre de ±30 secondes autour de la date cible pour le lissage
+        let windowStart = targetDate.addingTimeInterval(-30)
+        let windowEnd = targetDate.addingTimeInterval(30)
+        
+        // Trouver toutes les entrées dans la fenêtre
+        let entriesInWindow = altitudeHistory.filter { entry in
+            entry.timestamp >= windowStart && entry.timestamp <= windowEnd
+        }
+        
+        // Si on a des données dans la fenêtre, calculer la moyenne
+        let oldAltitude: Double
+        let oldTimestamp: Date
+        
+        if !entriesInWindow.isEmpty {
+            // Moyenne lissée
+            oldAltitude = entriesInWindow.map { $0.altitude }.reduce(0, +) / Double(entriesInWindow.count)
+            // Timestamp médian
+            oldTimestamp = entriesInWindow[entriesInWindow.count / 2].timestamp
+        } else {
+            // Sinon, chercher l'entrée la plus proche
+            guard let closestEntry = altitudeHistory.min(by: { entry1, entry2 in
+                abs(entry1.timestamp.timeIntervalSince(targetDate)) < abs(entry2.timestamp.timeIntervalSince(targetDate))
+            }) else {
+                return nil
+            }
+            oldAltitude = closestEntry.altitude
+            oldTimestamp = closestEntry.timestamp
+        }
+        
+        // Altitude actuelle (lissée aussi si possible avec les 3 dernières valeurs)
+        let currentAltitude: Double
+        if altitudeHistory.count >= 3 {
+            // Moyenne des 3 dernières altitudes pour lisser le bruit
+            let lastThree = altitudeHistory.suffix(3)
+            currentAltitude = lastThree.map { $0.altitude }.reduce(0, +) / Double(lastThree.count)
+        } else {
+            currentAltitude = altitude
+        }
+        
+        // Différence d'altitude
+        let altitudeDiff = currentAltitude - oldAltitude
+        
+        // Temps écoulé réel (en heures)
+        let timeElapsed = Date().timeIntervalSince(oldTimestamp) / 3600.0
+        
+        guard timeElapsed > 0 else { return nil }
+        
+        // Vitesse de montée en m/h
+        let rate = altitudeDiff / timeElapsed
+        
+        // 🛡️ OPTION 2 : Rejeter les valeurs extrêmes aberrantes
+        // Pour le ski de rando : -1500 m/h (descente rapide) à +1500 m/h (impossible en montée)
+        guard rate > -1500 && rate < 1500 else {
+            print("⚠️ Vitesse de montée aberrante rejetée: \(String(format: "%.0f", rate)) m/h")
+            return nil
+        }
+        
+        return rate
     }
 }
 

@@ -27,41 +27,59 @@ struct MainActivityViewV2: View {
     }
     
     var body: some View {
-        TabView(selection: $currentPage) {
-            // Page principale
-            mainStatsView
-                .tag(0)
-            
-            // Page 2 - Zones FC
-            HeartRateZoneView(heartRate: heartRate)
-                .tag(1)
-            
-            // Page 3 - Stats détaillées
-            secondaryStatsView
-                .tag(2)
-            
-            // Page 4 - Carte (placeholder)
-            mapPlaceholderView
-                .tag(3)
-        }
-        .tabViewStyle(.page)
-        .onReceive(timer) { _ in
-            currentTime = Date.now
-            
-            // Mettre à jour les stats
-            let hr = Int(workoutManager.healthKitManager.heartRate.rounded())
-            if hr > 0 {
-                workoutManager.updateHeartRate(hr)
+        ZStack(alignment: .top) {
+            TabView(selection: $currentPage) {
+                // Page principale
+                mainStatsView
+                    .tag(0)
+                
+                // Page 2 - Zones FC
+                HeartRateZoneView(heartRate: heartRate)
+                    .tag(1)
+                
+                // Page 3 - Stats détaillées
+                secondaryStatsView
+                    .tag(2)
+                
+                // Page 4 - Carte (placeholder)
+                mapPlaceholderView
+                    .tag(3)
+            }
+            .tabViewStyle(.page)
+            .onReceive(timer) { _ in
+                currentTime = Date.now
+                
+                // Mettre à jour les stats
+                let hr = Int(workoutManager.healthKitManager.heartRate.rounded())
+                if hr > 0 {
+                    workoutManager.updateHeartRate(hr)
+                }
+                
+                // Calculer les calories
+                workoutManager.estimateCalories()
+            }
+            .onAppear {
+                workoutManager.healthKitManager.startHeartRateMonitoring()
+            }
+            .onDisappear {
+                workoutManager.healthKitManager.stopHeartRateMonitoring()
             }
             
-            // Calculer les calories
-            workoutManager.estimateCalories()
+            // Indicateur de page - discret en haut
+            pageIndicator
+                .padding(.top, 4)
         }
-        .onAppear {
-            workoutManager.healthKitManager.startHeartRateMonitoring()
-        }
-        .onDisappear {
-            workoutManager.healthKitManager.stopHeartRateMonitoring()
+    }
+    
+    // MARK: - Indicateur de page
+    private var pageIndicator: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<4) { index in
+                Circle()
+                    .fill(currentPage == index ? Color.white : Color.white.opacity(0.3))
+                    .frame(width: 4, height: 4)
+                    .animation(.easeInOut(duration: 0.2), value: currentPage)
+            }
         }
     }
     

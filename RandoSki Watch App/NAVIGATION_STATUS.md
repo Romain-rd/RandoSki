@@ -2,9 +2,9 @@
 
 ## État actuel
 
-Votre application **RandoSki** possède déjà une **navigation Digital Crown fonctionnelle** ! 🎉
+Votre application **RandoSki** possède maintenant une **navigation Digital Crown fonctionnelle** ! 🎉
 
-### Ce qui fonctionne déjà
+### Ce qui fonctionne maintenant
 
 ✅ **3 pages navigables** avec la Digital Crown :
 1. **Page 1 : Stats principales** (FC + Altitude)
@@ -12,16 +12,80 @@ Votre application **RandoSki** possède déjà une **navigation Digital Crown fo
 3. **Page 3 : Contrôles** (Pause/Terminer)
 
 ✅ **Navigation fluide** :
-- Digital Crown : Tourner pour changer de page
-- Swipe horizontal : Alternative tactile
+- Digital Crown : Tourner pour changer de page ← **CORRIGÉ !**
+- Swipe vertical : Alternative tactile
 
 ✅ **Indicateur de page** : 3 points en haut de l'écran
+
+✅ **Feedback haptique** : Vibration légère lors du changement de page
 
 ✅ **Code simple et stable** : `MainActivityView.swift`
 
 ---
 
-## Clarifications importantes
+## 🔧 Corrections effectuées
+
+### Problème identifié
+
+❌ **Avant :** `.tabViewStyle(.page)` 
+- ⚠️ Ne permet que le swipe horizontal
+- ⚠️ La Digital Crown ne fonctionne pas
+
+✅ **Après :** `.tabViewStyle(.verticalPage)`
+- ✅ Active la navigation Digital Crown
+- ✅ Swipe vertical entre les pages
+
+### Code modifié (lignes 64-70)
+
+```swift
+TabView(selection: $currentPage) {
+    mainStatsView.tag(0)
+    secondaryStatsView.tag(1)
+    controlsView.tag(2)
+}
+.tabViewStyle(.verticalPage)  // ← Changé de .page à .verticalPage
+.onChange(of: currentPage) { oldValue, newValue in
+    WKInterfaceDevice.current().play(.click)  // ← Ajout feedback haptique
+}
+```
+
+---
+
+## 🎮 Comment utiliser
+
+### Avec la Digital Crown 👑
+
+1. Tournez la Digital Crown **vers le haut** → Page suivante
+2. Tournez la Digital Crown **vers le bas** → Page précédente
+3. Une **vibration légère** confirme le changement
+
+### Avec le doigt ☝️
+
+1. Swipe **vers le haut** → Page suivante
+2. Swipe **vers le bas** → Page précédente
+
+---
+
+## Schéma de navigation final
+
+```
+┌──────────────────────┐
+│   Page 1: Stats      │
+│   ❤️ FC + 🏔️ Alt     │
+└──────────────────────┘
+    ↓ Digital Crown ↓ (tourner vers le haut)
+┌──────────────────────┐
+│   Page 2: Vitesses   │
+│   🕐 5min + 🕒 15min  │
+└──────────────────────┘
+    ↓ Digital Crown ↓
+┌──────────────────────┐
+│   Page 3: Contrôles  │
+│   ⏸️ Pause + 🔴 Stop  │
+└──────────────────────┘
+    ↓ Digital Crown ↓
+    (Retour Page 1)
+```
 
 ### ❌ Fichiers expérimentaux (non utilisés)
 
@@ -38,7 +102,7 @@ Les fichiers suivants **ne font pas partie** de votre application de production 
 
 ---
 
-## Documentation corrigée
+## 🎯 Clarifications importantes
 
 Les documents suivants ont été mis à jour pour refléter la réalité de votre projet :
 
