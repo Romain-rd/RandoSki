@@ -17,15 +17,10 @@ struct PreActivityView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Top bar avec heure et signal
+                // Statut HealthKit
                 HStack {
-                    Text(Date.now, style: .time)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    
                     Spacer()
-                    
-                    // Bouton statut HealthKit
+
                     NavigationLink {
                         HealthKitStatusView(healthKitManager: healthKitManager)
                     } label: {

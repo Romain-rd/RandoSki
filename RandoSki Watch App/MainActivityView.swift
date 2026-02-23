@@ -49,80 +49,53 @@ struct MainActivityView: View {
     }
     
     var body: some View {
-        ZStack(alignment: .top) {
-            TabView(selection: $currentPage) {
-                // Page 1 - Stats principales
-                mainStatsView
-                    .tag(0)
-                
-                // Page 2 - Statistiques détaillées
-                secondaryStatsView
-                    .tag(1)
-                
-                // Page 3 - Contrôles (Pause/Reprendre/Terminer)
-                controlsView
-                    .tag(2)
-            }
-            .tabViewStyle(.verticalPage)
-            .onChange(of: currentPage) { oldValue, newValue in
-                // Feedback haptique lors du changement de page
-                WKInterfaceDevice.current().play(.click)
-            }
-            .onReceive(timer) { _ in
-                if !isPaused {
-                    // Durée active = temps total - temps en pause cumulé
-                    duration = Date.now.timeIntervalSince(startDate) - totalPausedTime
+        TabView(selection: $currentPage) {
+            // Page 1 — FC + Altitude
+            page1_mainStats.tag(0)
+            // Page 2 — Vitesses de montée
+            page2_climbingRates.tag(1)
+            // Page 3 — Durée + D+
+            page3_durationElevation.tag(2)
+            // Page 4 — Contrôles
+            page4_controls.tag(3)
+        }
+        .tabViewStyle(.verticalPage)
+        .onChange(of: currentPage) { _, _ in
+            WKInterfaceDevice.current().play(.click)
+        }
+        .onReceive(timer) { _ in
+            if !isPaused {
+                duration = Date.now.timeIntervalSince(startDate) - totalPausedTime
 
-                    // Suivre la FC max et moyenne
-                    let currentHR = heartRate
-                    if currentHR > maxHeartRate {
-                        maxHeartRate = currentHR
-                    }
-                    if currentHR > 0 {
-                        heartRateSum += Double(currentHR)
-                        heartRateSamples += 1
-                    }
+                let currentHR = heartRate
+                if currentHR > maxHeartRate {
+                    maxHeartRate = currentHR
+                }
+                if currentHR > 0 {
+                    heartRateSum += Double(currentHR)
+                    heartRateSamples += 1
                 }
             }
-            // La session HKWorkoutSession est déjà démarrée dans ContentView
-            // La collecte de données (FC, calories, distance) est automatique via HKLiveWorkoutDataSource
-            .onChange(of: healthKitManager.isPaused) { _, newValue in
-                if newValue {
-                    // Pause : mémoriser le début de la pause et arrêter le GPS
-                    pauseStartTime = Date.now
-                    locationManager.pauseTracking()
-                } else {
-                    // Reprise : cumuler le temps de pause écoulé et reprendre le GPS
-                    if let start = pauseStartTime {
-                        totalPausedTime += Date.now.timeIntervalSince(start)
-                        pauseStartTime = nil
-                    }
-                    locationManager.resumeTracking()
-                }
-            }
-            
-            // Indicateur de page - discret en haut
-            pageIndicator
-                .padding(.top, 4)
         }
-    }
-    
-    // MARK: - Indicateur de page
-    private var pageIndicator: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<3) { index in
-                Circle()
-                    .fill(currentPage == index ? Color.white : Color.white.opacity(0.3))
-                    .frame(width: 4, height: 4)
-                    .animation(.easeInOut(duration: 0.2), value: currentPage)
+        .onChange(of: healthKitManager.isPaused) { _, newValue in
+            if newValue {
+                pauseStartTime = Date.now
+                locationManager.pauseTracking()
+            } else {
+                if let start = pauseStartTime {
+                    totalPausedTime += Date.now.timeIntervalSince(start)
+                    pauseStartTime = nil
+                }
+                locationManager.resumeTracking()
             }
         }
     }
-    
-    // MARK: - Page principale
-    private var mainStatsView: some View {
+
+    // MARK: - Page 1 : FC + Altitude
+
+    private var page1_mainStats: some View {
         VStack(spacing: 0) {
-            // Indicateur de statut GPS - compact
+            // Indicateur GPS
             if locationManager.isSearchingForSignal {
                 HStack(spacing: 4) {
                     Image(systemName: "location.fill")
@@ -144,100 +117,57 @@ struct MainActivityView: View {
             } else {
                 Spacer().frame(height: 2)
             }
-            
+
             Spacer(minLength: 0)
-            
-            // Fréquence cardiaque - GROS
+
+            // Fréquence cardiaque
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text("\(heartRate)")
                     .font(.system(size: 70, weight: .light, design: .rounded))
                     .foregroundStyle(.white)
                     .contentTransition(.numericText())
-                
+
                 Text("bpm")
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(.secondary)
             }
-            
+
             Spacer(minLength: 0)
-            
+
             Divider()
-            
+
             Spacer(minLength: 0)
-            
-            // Altitude - GROS
+
+            // Altitude
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text("\(altitude)")
                     .font(.system(size: 70, weight: .light, design: .rounded))
                     .foregroundStyle(.white)
                     .contentTransition(.numericText())
-                
+
                 Text("m")
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(.secondary)
             }
-            
+
             Spacer(minLength: 0)
-            
-            Divider()
-            
-            // Stats du bas
-            HStack(spacing: 8) {
-                VStack(spacing: 1) {
-                    Text("DURÉE")
-                        .font(.system(size: 8, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .kerning(0.5)
-                    
-                    Text(formatDuration(duration))
-                        .font(.system(size: 16, weight: .medium, design: .rounded))
-                        .foregroundStyle(.green)
-                        .monospacedDigit()
-                }
-                .frame(maxWidth: .infinity)
-                
-                VStack(spacing: 1) {
-                    Text("D+")
-                        .font(.system(size: 8, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .kerning(0.5)
-                    
-                    HStack(alignment: .lastTextBaseline, spacing: 2) {
-                        Text("+\(elevationGain)")
-                            .font(.system(size: 16, weight: .medium, design: .rounded))
-                            .foregroundStyle(.blue)
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                        
-                        Text("m")
-                            .font(.system(size: 8, weight: .regular))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .padding(.vertical, 4)
         }
         .padding(.horizontal, 4)
     }
-    
-    // MARK: - Page secondaire
-    private var secondaryStatsView: some View {
+
+    // MARK: - Page 2 : Vitesses de montée
+
+    private var page2_climbingRates: some View {
         VStack(spacing: 0) {
-            // Pas de titre, comme la page principale
-            Spacer().frame(height: 2)
-            
             Spacer(minLength: 0)
-            
-            // Vitesse de montée 5 min - GROS
+
+            // Vitesse de montée 5 min
             VStack(spacing: 4) {
                 Text("5 MIN")
                     .font(.system(size: 10, weight: .regular))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
-                
+
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if let rate5 = locationManager.climbingRate(overLastMinutes: 5) {
                         Text(String(format: "%.0f", rate5))
@@ -249,26 +179,26 @@ struct MainActivityView: View {
                             .font(.system(size: 70, weight: .light, design: .rounded))
                             .foregroundStyle(.secondary)
                     }
-                    
+
                     Text("m/h")
                         .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(.secondary)
                 }
             }
-            
+
             Spacer(minLength: 0)
-            
+
             Divider()
-            
+
             Spacer(minLength: 0)
-            
-            // Vitesse de montée 15 min - GROS
+
+            // Vitesse de montée 15 min
             VStack(spacing: 4) {
                 Text("15 MIN")
                     .font(.system(size: 10, weight: .regular))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
-                
+
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if let rate15 = locationManager.climbingRate(overLastMinutes: 15) {
                         Text(String(format: "%.0f", rate15))
@@ -280,89 +210,91 @@ struct MainActivityView: View {
                             .font(.system(size: 70, weight: .light, design: .rounded))
                             .foregroundStyle(.secondary)
                     }
-                    
+
                     Text("m/h")
                         .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(.secondary)
                 }
             }
-            
+
             Spacer(minLength: 0)
-            
-            Divider()
-            
-            // Stats du bas - comme la page principale
-            HStack(spacing: 8) {
-                VStack(spacing: 1) {
-                    Text("DURÉE")
-                        .font(.system(size: 8, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .kerning(0.5)
-                    
-                    Text(formatDuration(duration))
-                        .font(.system(size: 16, weight: .medium, design: .rounded))
-                        .foregroundStyle(.green)
-                        .monospacedDigit()
-                }
-                .frame(maxWidth: .infinity)
-                
-                VStack(spacing: 1) {
-                    Text("D+")
-                        .font(.system(size: 8, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .kerning(0.5)
-                    
-                    HStack(alignment: .lastTextBaseline, spacing: 2) {
-                        Text("+\(elevationGain)")
-                            .font(.system(size: 16, weight: .medium, design: .rounded))
-                            .foregroundStyle(.blue)
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                        
-                        Text("m")
-                            .font(.system(size: 8, weight: .regular))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .padding(.vertical, 4)
         }
         .padding(.horizontal, 4)
     }
-    
-    // MARK: - Page contrôles
-    private var controlsView: some View {
+
+    // MARK: - Page 3 : Durée + D+
+
+    private var page3_durationElevation: some View {
         VStack(spacing: 0) {
-            // Titre compact
-            Text("CONTRÔLES")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.orange)
-                .textCase(.uppercase)
-                .padding(.top, 4)
-            
             Spacer(minLength: 0)
-            
+
+            // Durée
+            VStack(spacing: 4) {
+                Text("DURÉE")
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+
+                Text(formatDurationShort(duration))
+                    .font(.system(size: 70, weight: .light, design: .rounded))
+                    .foregroundStyle(.green)
+                    .monospacedDigit()
+            }
+
+            Spacer(minLength: 0)
+
+            Divider()
+
+            Spacer(minLength: 0)
+
+            // D+
+            VStack(spacing: 4) {
+                Text("D+")
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("+\(elevationGain)")
+                        .font(.system(size: 70, weight: .light, design: .rounded))
+                        .foregroundStyle(.blue)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+
+                    Text("m")
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    // MARK: - Page 4 : Contrôles
+
+    private var page4_controls: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+
             // Statut
-            Text(isPaused ? "⏸ PAUSE" : "▶️ ACTIF")
+            Text(isPaused ? "PAUSE" : "ACTIF")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(isPaused ? .orange : .green)
                 .textCase(.uppercase)
-            
-            // Durée affichée - TRÈS GROSSE
+
+            // Durée
             Text(formatDuration(duration))
                 .font(.system(size: 52, weight: .light, design: .rounded))
                 .foregroundStyle(.white)
                 .monospacedDigit()
                 .padding(.top, 2)
-            
+
             Spacer(minLength: 0)
-            
-            // Boutons - OPTIMISÉS
+
+            // Boutons
             VStack(spacing: 8) {
-                // Bouton Pause/Reprendre
                 Button {
                     togglePause()
                 } label: {
@@ -379,8 +311,7 @@ struct MainActivityView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 20))
                 }
                 .buttonStyle(.plain)
-                
-                // Bouton Terminer
+
                 Button {
                     showingEndConfirmation = true
                 } label: {
@@ -412,12 +343,18 @@ struct MainActivityView: View {
     }
     
     
-    // MARK: - Helper
+    // MARK: - Helpers
     private func formatDuration(_ seconds: TimeInterval) -> String {
         let hours = Int(seconds) / 3600
         let minutes = (Int(seconds) % 3600) / 60
         let secs = Int(seconds) % 60
         return String(format: "%d:%02d:%02d", hours, minutes, secs)
+    }
+
+    private func formatDurationShort(_ seconds: TimeInterval) -> String {
+        let hours = Int(seconds) / 3600
+        let minutes = (Int(seconds) % 3600) / 60
+        return String(format: "%d:%02d", hours, minutes)
     }
     
     // MARK: - Actions
