@@ -69,7 +69,10 @@ struct RandoSkiPauseWorkoutIntent: PauseWorkoutIntent {
     static var title: LocalizedStringResource = "Pause RandoSki"
 
     func perform() async throws -> some IntentResult {
-        // Après la pause, le bouton Action sert à reprendre
+        await MainActor.run {
+            HealthKitManager.shared.pauseWorkoutSession()
+            LocationManager.shared.pauseTracking()
+        }
         return .result(actionButtonIntent: RandoSkiResumeWorkoutIntent())
     }
 }
@@ -80,7 +83,10 @@ struct RandoSkiResumeWorkoutIntent: ResumeWorkoutIntent {
     static var title: LocalizedStringResource = "Reprendre RandoSki"
 
     func perform() async throws -> some IntentResult {
-        // Après la reprise, le bouton Action sert à mettre en pause
+        await MainActor.run {
+            HealthKitManager.shared.resumeWorkoutSession()
+            LocationManager.shared.resumeTracking()
+        }
         return .result(actionButtonIntent: RandoSkiPauseWorkoutIntent())
     }
 }

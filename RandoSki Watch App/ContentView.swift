@@ -15,8 +15,8 @@ enum WorkoutState {
 
 struct ContentView: View {
     @State private var workoutState: WorkoutState = .preActivity
-    @State private var healthKitManager = HealthKitManager()
-    @State private var locationManager = LocationManager()
+    @State private var healthKitManager = HealthKitManager.shared
+    @State private var locationManager = LocationManager.shared
     @State private var startDate: Date?
     
     var body: some View {

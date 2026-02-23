@@ -14,7 +14,6 @@ struct MainActivityView: View {
     @State private var maxHeartRate: Int = 0
     @State private var heartRateSum: Double = 0
     @State private var heartRateSamples: Int = 0
-    @State private var isPaused = false
     @State private var showingEndConfirmation = false
     
     let locationManager: LocationManager
@@ -25,6 +24,12 @@ struct MainActivityView: View {
     
     let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     
+    /// Source de vérité unique : l'état de la session HKWorkoutSession
+    /// (mis à jour par le delegate, que la pause vienne de l'UI ou du bouton Action)
+    var isPaused: Bool {
+        healthKitManager.isPaused
+    }
+
     var heartRate: Int {
         Int(healthKitManager.heartRate.rounded())
     }
@@ -78,6 +83,14 @@ struct MainActivityView: View {
             }
             // La session HKWorkoutSession est déjà démarrée dans ContentView
             // La collecte de données (FC, calories, distance) est automatique via HKLiveWorkoutDataSource
+            .onChange(of: healthKitManager.isPaused) { _, newValue in
+                // Synchroniser le GPS quand la pause vient du bouton Action (pas de l'UI)
+                if newValue {
+                    locationManager.pauseTracking()
+                } else {
+                    locationManager.resumeTracking()
+                }
+            }
             
             // Indicateur de page - discret en haut
             pageIndicator
@@ -401,17 +414,14 @@ struct MainActivityView: View {
     // MARK: - Actions
     
     private func togglePause() {
-        isPaused.toggle()
-
-        if isPaused {
-            healthKitManager.pauseWorkoutSession()
-            locationManager.pauseTracking()
-            print("⏸️ Activité en pause")
-        } else {
+        if healthKitManager.isPaused {
             healthKitManager.resumeWorkoutSession()
             locationManager.resumeTracking()
-            print("▶️ Activité reprise")
+        } else {
+            healthKitManager.pauseWorkoutSession()
+            locationManager.pauseTracking()
         }
+        // L'état isPaused sera mis à jour par le delegate HKWorkoutSessionDelegate
     }
     
     private func endActivity() {

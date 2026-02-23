@@ -11,6 +11,8 @@ import CoreLocation
 
 @Observable
 class HealthKitManager: NSObject {
+    static let shared = HealthKitManager()
+
     let healthStore = HKHealthStore()
 
     // Données collectées en temps réel par le builder

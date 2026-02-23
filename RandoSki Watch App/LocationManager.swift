@@ -18,6 +18,8 @@ import CoreLocation
 /// - Rejet des vitesses extrêmes (< -1500 ou > 1500 m/h)
 @Observable
 class LocationManager: NSObject {
+    static let shared = LocationManager()
+
     private let locationManager = CLLocationManager()
     
     // État de l'autorisation
