@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:www.createwithswift.com)",
+      "WebFetch(domain:gorillalogic.com)",
+      "WebFetch(domain:brightdigit.com)",
+      "WebFetch(domain:sasq.ca)"
+    ]
+  }
+}

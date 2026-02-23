@@ -27,10 +27,17 @@ struct ContentView: View {
                     healthKitManager: healthKitManager,
                     locationManager: locationManager
                 ) {
-                    // Démarrer le tracking GPS
-                    startDate = Date.now
-                    locationManager.startTracking()
-                    workoutState = .active
+                    // Démarrer la session workout HealthKit et le tracking GPS
+                    Task {
+                        do {
+                            try await healthKitManager.startWorkoutSession()
+                            startDate = Date.now
+                            locationManager.startTracking()
+                            workoutState = .active
+                        } catch {
+                            print("❌ Erreur démarrage session: \(error.localizedDescription)")
+                        }
+                    }
                 }
                 
             case .active:

@@ -38,7 +38,7 @@ struct MainActivityView: View {
     }
     
     var distance: Double {
-        locationManager.distanceKm
+        healthKitManager.totalDistance / 1000.0 // mètres → km
     }
     
     var body: some View {
@@ -76,14 +76,8 @@ struct MainActivityView: View {
                     }
                 }
             }
-            .onAppear {
-                // Démarrer le monitoring de la fréquence cardiaque
-                healthKitManager.startHeartRateMonitoring()
-            }
-            .onDisappear {
-                // Arrêter le monitoring
-                healthKitManager.stopHeartRateMonitoring()
-            }
+            // La session HKWorkoutSession est déjà démarrée dans ContentView
+            // La collecte de données (FC, calories, distance) est automatique via HKLiveWorkoutDataSource
             
             // Indicateur de page - discret en haut
             pageIndicator
@@ -408,24 +402,25 @@ struct MainActivityView: View {
     
     private func togglePause() {
         isPaused.toggle()
-        
+
         if isPaused {
+            healthKitManager.pauseWorkoutSession()
             locationManager.pauseTracking()
             print("⏸️ Activité en pause")
         } else {
+            healthKitManager.resumeWorkoutSession()
             locationManager.resumeTracking()
             print("▶️ Activité reprise")
         }
     }
     
     private func endActivity() {
-        // Arrêter tous les services
+        // Arrêter le tracking GPS
         locationManager.stopTracking()
-        healthKitManager.stopHeartRateMonitoring()
-        
+
         // Calculer la FC moyenne
         let averageHR = heartRateSamples > 0 ? Int(heartRateSum / Double(heartRateSamples)) : 0
-        
+
         // Créer les données du workout
         let workoutData = WorkoutData(
             duration: duration,
@@ -441,26 +436,13 @@ struct MainActivityView: View {
             startDate: startDate,
             endDate: Date.now
         )
-        
-        // Sauvegarder dans HealthKit avec les points GPS
+
+        // Terminer la session HealthKit et sauvegarder le workout + route GPS
         Task {
-            do {
-                // IMPORTANT: Passer les locations GPS collectées
-                try await healthKitManager.saveWorkout(
-                    start: startDate,
-                    end: Date.now,
-                    duration: duration,
-                    distance: distance,
-                    elevationGain: locationManager.totalElevationGain,
-                    calories: healthKitManager.activeEnergyBurned,
-                    locations: locationManager.locationPoints // ✅ Ajout de la trace GPS
-                )
-                print("✅ Workout sauvegardé avec \(locationManager.locationPoints.count) points GPS")
-            } catch {
-                print("❌ Erreur lors de la sauvegarde: \(error)")
-            }
+            await healthKitManager.endWorkoutSession(locations: locationManager.locationPoints)
+            print("✅ Session terminée avec \(locationManager.locationPoints.count) points GPS")
         }
-        
+
         // Appeler le callback avec les données
         onEnd(workoutData)
     }

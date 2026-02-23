@@ -10,29 +10,71 @@ import HealthKit
 import CoreLocation
 
 @Observable
-class HealthKitManager {
-    private let healthStore = HKHealthStore()
-    
+class HealthKitManager: NSObject {
+    let healthStore = HKHealthStore()
+
+    // Données collectées en temps réel par le builder
     var heartRate: Double = 0
     var activeEnergyBurned: Double = 0
+    var totalDistance: Double = 0 // en mètres
     var isAuthorized = false
-    
-    private var heartRateQuery: HKQuery?
+
+    // État de la session
+    var isWorkoutActive = false
+    var isPaused = false
+
+    // Session et builder
+    private var workoutSession: HKWorkoutSession?
+    private var workoutBuilder: HKLiveWorkoutBuilder?
     private var routeBuilder: HKWorkoutRouteBuilder?
-    
-    // Mode économie d'énergie pour longues sorties
-    var isLowPowerMode = true // Actif par défaut pour ski de rando
-    private var lastHeartRateUpdate = Date()
-    private let lowPowerUpdateInterval: TimeInterval = 30 // 30 secondes au lieu de temps réel
-    
-    init() {
+
+    override init() {
+        super.init()
         Task {
             await requestAuthorization()
+            await recoverOrEndStaleSession()
         }
     }
-    
+
+    // MARK: - Session Recovery
+
+    /// Récupère et termine toute session orpheline d'un précédent lancement
+    private func recoverOrEndStaleSession() async {
+        do {
+            let session = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HKWorkoutSession?, Error>) in
+                healthStore.recoverActiveWorkoutSession { session, error in
+                    if let error = error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume(returning: session)
+                    }
+                }
+            }
+
+            if let session = session {
+                print("⚠️ Session orpheline récupérée — terminaison en cours...")
+                session.end()
+
+                // Terminer le builder associé si possible
+                let builder = session.associatedWorkoutBuilder()
+                do {
+                    try await builder.endCollection(at: Date())
+                    _ = try await builder.finishWorkout()
+                    print("✅ Session orpheline terminée et workout sauvegardé")
+                } catch {
+                    // Si le builder est aussi en erreur, on ignore — la session est terminée
+                    print("⚠️ Builder orphelin en erreur (ignoré): \(error.localizedDescription)")
+                }
+            } else {
+                print("✅ Aucune session orpheline à récupérer")
+            }
+        } catch {
+            print("ℹ️ Pas de session à récupérer: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: - Authorization
-    
+
     func requestAuthorization() async {
         guard HKHealthStore.isHealthDataAvailable() else {
             print("HealthKit n'est pas disponible sur cet appareil")
@@ -41,34 +83,40 @@ class HealthKitManager {
             }
             return
         }
-        
+
         let typesToRead: Set<HKObjectType> = [
             HKObjectType.quantityType(forIdentifier: .heartRate)!,
             HKObjectType.quantityType(forIdentifier: .activeEnergyBurned)!,
             HKObjectType.quantityType(forIdentifier: .distanceWalkingRunning)!,
             HKObjectType.quantityType(forIdentifier: .stepCount)!
         ]
-        
+
         let typesToShare: Set<HKSampleType> = [
             HKObjectType.workoutType(),
             HKObjectType.quantityType(forIdentifier: .heartRate)!,
             HKObjectType.quantityType(forIdentifier: .activeEnergyBurned)!,
             HKObjectType.quantityType(forIdentifier: .distanceWalkingRunning)!,
-            HKSeriesType.workoutRoute() // Ajout pour enregistrer les routes GPS
+            HKSeriesType.workoutRoute()
         ]
-        
+
         do {
             try await healthStore.requestAuthorization(toShare: typesToShare, read: typesToRead)
-            
-            // Vérifier le statut d'autorisation pour la fréquence cardiaque
-            let heartRateType = HKObjectType.quantityType(forIdentifier: .heartRate)!
-            let authStatus = healthStore.authorizationStatus(for: heartRateType)
-            
+
+            // Vérifier l'autorisation d'écriture pour le type workout (le plus critique)
+            let workoutAuthStatus = healthStore.authorizationStatus(for: HKObjectType.workoutType())
+
             await MainActor.run {
-                // Considérer comme autorisé si le statut n'est pas "notDetermined"
-                // Car HealthKit ne permet pas de vérifier explicitement si l'accès est accordé
-                isAuthorized = (authStatus != .notDetermined)
-                print("✅ HealthKit autorisé - Statut: \(authStatus.rawValue)")
+                // .sharingAuthorized (2) = autorisé
+                // .sharingDenied (1) = refusé ou pas encore demandé
+                // .notDetermined (0) = pas encore demandé
+                isAuthorized = (workoutAuthStatus == .sharingAuthorized)
+
+                if isAuthorized {
+                    print("✅ HealthKit autorisé (workout sharing: authorized)")
+                } else {
+                    print("❌ HealthKit NON autorisé — workout sharing statut: \(workoutAuthStatus.rawValue) (0=notDetermined, 1=denied, 2=authorized)")
+                    print("💡 L'utilisateur doit autoriser RandoSki dans : Watch > Santé > Apps > RandoSki")
+                }
             }
         } catch {
             print("❌ Erreur d'autorisation HealthKit: \(error.localizedDescription)")
@@ -77,102 +125,119 @@ class HealthKitManager {
             }
         }
     }
-    
-    // MARK: - Heart Rate Monitoring
-    
-    func startHeartRateMonitoring() {
-        guard isAuthorized else {
-            print("⚠️ HealthKit n'est pas autorisé")
+
+    // MARK: - Workout Session Lifecycle
+
+    /// Démarre une session d'exercice HKWorkoutSession avec collecte automatique des données
+    func startWorkoutSession() async throws {
+        guard !isWorkoutActive else {
+            print("⚠️ Session déjà active")
             return
         }
-        
-        let heartRateType = HKObjectType.quantityType(forIdentifier: .heartRate)!
-        
-        // Créer une query qui met à jour en temps réel
-        let query = HKAnchoredObjectQuery(
-            type: heartRateType,
-            predicate: nil,
-            anchor: nil,
-            limit: HKObjectQueryNoLimit
-        ) { [weak self] query, samples, deletedObjects, anchor, error in
-            self?.processHeartRateSamples(samples)
-        }
-        
-        // Gestion des mises à jour
-        query.updateHandler = { [weak self] query, samples, deletedObjects, anchor, error in
-            self?.processHeartRateSamples(samples)
-        }
-        
-        heartRateQuery = query
-        healthStore.execute(query)
-        
-        print("🫀 Monitoring de la fréquence cardiaque démarré")
+
+        let configuration = HKWorkoutConfiguration()
+        configuration.activityType = .snowSports
+        configuration.locationType = .outdoor
+
+        let session = try HKWorkoutSession(healthStore: healthStore, configuration: configuration)
+        let builder = session.associatedWorkoutBuilder()
+
+        // Assigner les delegates
+        session.delegate = self
+        builder.delegate = self
+
+        // Configurer la collecte automatique des données capteurs
+        builder.dataSource = HKLiveWorkoutDataSource(healthStore: healthStore, workoutConfiguration: configuration)
+
+        // Démarrer la route GPS
+        routeBuilder = HKWorkoutRouteBuilder(healthStore: healthStore, device: .local())
+
+        // Démarrer la session et attendre que la collecte démarre
+        let startDate = Date()
+        session.startActivity(with: startDate)
+        try await builder.beginCollection(at: startDate)
+
+        // Stocker les références APRÈS le succès de beginCollection
+        self.workoutSession = session
+        self.workoutBuilder = builder
+        isWorkoutActive = true
+        isPaused = false
+        print("🏔️ Session workout démarrée - Sports de neige")
+        print("✅ Collecte de données démarrée")
     }
-    
-    func stopHeartRateMonitoring() {
-        if let query = heartRateQuery {
-            healthStore.stop(query)
-            heartRateQuery = nil
-            print("🛑 Monitoring de la fréquence cardiaque arrêté")
-        }
+
+    /// Met en pause la session d'exercice
+    func pauseWorkoutSession() {
+        workoutSession?.pause()
+        print("⏸️ Session workout en pause")
     }
-    
-    private func processHeartRateSamples(_ samples: [HKSample]?) {
-        guard let samples = samples as? [HKQuantitySample],
-              let mostRecentSample = samples.last else {
+
+    /// Reprend la session d'exercice
+    func resumeWorkoutSession() {
+        workoutSession?.resume()
+        print("▶️ Session workout reprise")
+    }
+
+    /// Termine la session, sauvegarde le workout et la route GPS
+    func endWorkoutSession(locations: [CLLocation]) async {
+        guard let session = workoutSession, let builder = workoutBuilder else {
+            print("⚠️ Pas de session active à terminer")
             return
         }
-        
-        // Mode économie d'énergie : Limiter la fréquence des mises à jour
-        if isLowPowerMode {
-            let timeSinceLastUpdate = Date().timeIntervalSince(lastHeartRateUpdate)
-            guard timeSinceLastUpdate >= lowPowerUpdateInterval else {
-                // Ignorer cette mise à jour, trop tôt
+
+        // 1. Terminer la session (AVANT le builder)
+        session.end()
+
+        do {
+            // 2. Terminer la collecte (API async native)
+            try await builder.endCollection(at: Date())
+
+            // 3. Finaliser le workout (API async native)
+            guard let workout = try await builder.finishWorkout() else {
+                print("❌ finishWorkout a retourné nil")
                 return
             }
-            lastHeartRateUpdate = Date()
+            print("✅ Workout sauvegardé dans HealthKit: \(workout)")
+
+            // 4. Sauvegarder la route GPS
+            if !locations.isEmpty {
+                try await saveRoute(for: workout, locations: locations)
+            } else {
+                print("⚠️ Aucun point GPS à sauvegarder")
+            }
+
+        } catch {
+            print("❌ Erreur fin de session: \(error.localizedDescription)")
         }
-        
-        let heartRateUnit = HKUnit.count().unitDivided(by: .minute())
-        let value = mostRecentSample.quantity.doubleValue(for: heartRateUnit)
-        
-        DispatchQueue.main.async { [weak self] in
-            self?.heartRate = value
-            print("💓 FC: \(Int(value)) bpm")
+
+        // Nettoyer
+        workoutSession = nil
+        workoutBuilder = nil
+        routeBuilder = nil
+        isWorkoutActive = false
+        isPaused = false
+
+        // Réinitialiser les données
+        await MainActor.run {
+            heartRate = 0
+            activeEnergyBurned = 0
+            totalDistance = 0
         }
+
+        print("🏁 Session workout terminée et nettoyée")
     }
-    
-    // Active/désactive le mode économie d'énergie
-    func setLowPowerMode(_ enabled: Bool) {
-        isLowPowerMode = enabled
-        if enabled {
-            print("🔋 Mode économie activé : FC mise à jour toutes les 30s")
-        } else {
-            print("⚡ Mode normal : FC en temps réel")
-        }
-    }
-    
-    // MARK: - Workout Session
-    
+
     // MARK: - GPS Route Tracking
-    
-    /// Démarre l'enregistrement de la route GPS
-    func startRouteBuilder() {
-        routeBuilder = HKWorkoutRouteBuilder(healthStore: healthStore, device: .local())
-        print("🗺️ HKWorkoutRouteBuilder créé - Prêt à enregistrer la trace GPS")
-    }
-    
+
     /// Ajoute des points GPS à la route en cours
     func addRouteData(_ locations: [CLLocation]) async throws {
         guard let builder = routeBuilder else {
             print("⚠️ Pas de routeBuilder actif")
             return
         }
-        
-        guard !locations.isEmpty else {
-            return
-        }
-        
+
+        guard !locations.isEmpty else { return }
+
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             builder.insertRouteData(locations) { success, error in
                 if let error = error {
@@ -185,177 +250,102 @@ class HealthKitManager {
             }
         }
     }
-    
-    /// Finalise la route GPS et l'associe au workout
-    func finishRoute(workout: HKWorkout) async throws {
-        guard let builder = routeBuilder else {
-            print("⚠️ Pas de routeBuilder à finaliser")
-            return
+
+    /// Sauvegarde la route GPS et l'associe au workout
+    private func saveRoute(for workout: HKWorkout, locations: [CLLocation]) async throws {
+        let workoutRouteBuilder = HKWorkoutRouteBuilder(healthStore: healthStore, device: .local())
+
+        // Ajouter tous les points GPS
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            workoutRouteBuilder.insertRouteData(locations) { success, error in
+                if let error = error {
+                    print("❌ Erreur ajout points GPS: \(error.localizedDescription)")
+                    continuation.resume(throwing: error)
+                } else {
+                    print("✅ Points GPS ajoutés à la route")
+                    continuation.resume()
+                }
+            }
         }
-        
+
+        // Finaliser la route GPS
         let route = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HKWorkoutRoute, Error>) in
-            builder.finishRoute(with: workout, metadata: nil) { route, error in
+            workoutRouteBuilder.finishRoute(with: workout, metadata: nil) { route, error in
                 if let error = error {
                     print("❌ Erreur finalisation route: \(error.localizedDescription)")
                     continuation.resume(throwing: error)
                 } else if let route = route {
-                    print("✅ Route GPS finalisée et associée au workout")
+                    print("✅ Route GPS finalisée et liée au workout")
                     continuation.resume(returning: route)
                 } else {
                     continuation.resume(throwing: NSError(domain: "HealthKitManager", code: -2, userInfo: [NSLocalizedDescriptionKey: "Route is nil"]))
                 }
             }
         }
-        
-        routeBuilder = nil
-        print("🗺️ Route GPS sauvegardée: \(route)")
+
+        print("🗺️ Trace GPS sauvegardée: \(route)")
     }
-    
-    func saveWorkout(
-        start: Date,
-        end: Date,
-        duration: TimeInterval,
-        distance: Double,
-        elevationGain: Double,
-        calories: Double,
-        locations: [CLLocation] = [] // Ajout des locations GPS
-    ) async throws {
-        // Utiliser HKWorkoutBuilder (moderne, recommandé depuis watchOS 10)
-        let configuration = HKWorkoutConfiguration()
-        configuration.activityType = .snowSports // Catégorie générique pour ski de randonnée
-        
-        let builder = HKWorkoutBuilder(healthStore: healthStore, configuration: configuration, device: .local())
-        
-        // Démarrer la session de construction
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            builder.beginCollection(withStart: start) { success, error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume()
-                }
+}
+
+// MARK: - HKWorkoutSessionDelegate
+
+extension HealthKitManager: HKWorkoutSessionDelegate {
+    func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {
+        DispatchQueue.main.async { [weak self] in
+            switch toState {
+            case .running:
+                self?.isPaused = false
+                print("▶️ Session état: running")
+            case .paused:
+                self?.isPaused = true
+                print("⏸️ Session état: paused")
+            case .ended:
+                print("🏁 Session état: ended")
+            default:
+                print("ℹ️ Session état: \(toState.rawValue)")
             }
         }
-        
-        // Ajouter les métadonnées
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            builder.addMetadata([
-                HKMetadataKeyElevationAscended: HKQuantity(unit: .meter(), doubleValue: elevationGain)
-            ]) { success, error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume()
+    }
+
+    func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
+        print("❌ Erreur session workout: \(error.localizedDescription)")
+    }
+}
+
+// MARK: - HKLiveWorkoutBuilderDelegate
+
+extension HealthKitManager: HKLiveWorkoutBuilderDelegate {
+    func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {
+        // Événements de pause/resume collectés automatiquement
+        print("📊 Événement workout collecté")
+    }
+
+    func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
+        for type in collectedTypes {
+            guard let quantityType = type as? HKQuantityType else { continue }
+            let statistics = workoutBuilder.statistics(for: quantityType)
+
+            DispatchQueue.main.async { [weak self] in
+                switch quantityType {
+                case HKQuantityType(.heartRate):
+                    let hrUnit = HKUnit.count().unitDivided(by: .minute())
+                    let value = statistics?.mostRecentQuantity()?.doubleValue(for: hrUnit) ?? 0
+                    self?.heartRate = value
+
+                case HKQuantityType(.activeEnergyBurned):
+                    let energyUnit = HKUnit.kilocalorie()
+                    let value = statistics?.sumQuantity()?.doubleValue(for: energyUnit) ?? 0
+                    self?.activeEnergyBurned = value
+
+                case HKQuantityType(.distanceWalkingRunning):
+                    let distanceUnit = HKUnit.meter()
+                    let value = statistics?.sumQuantity()?.doubleValue(for: distanceUnit) ?? 0
+                    self?.totalDistance = value
+
+                default:
+                    break
                 }
             }
-        }
-        
-        // Ajouter les échantillons d'énergie
-        if calories > 0 {
-            let energyType = HKQuantityType(.activeEnergyBurned)
-            let energyQuantity = HKQuantity(unit: .kilocalorie(), doubleValue: calories)
-            let energySample = HKQuantitySample(
-                type: energyType,
-                quantity: energyQuantity,
-                start: start,
-                end: end
-            )
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                builder.add([energySample]) { success, error in
-                    if let error = error {
-                        continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume()
-                    }
-                }
-            }
-        }
-        
-        // Ajouter les échantillons de distance
-        if distance > 0 {
-            let distanceType = HKQuantityType(.distanceWalkingRunning)
-            let distanceQuantity = HKQuantity(unit: .meter(), doubleValue: distance * 1000)
-            let distanceSample = HKQuantitySample(
-                type: distanceType,
-                quantity: distanceQuantity,
-                start: start,
-                end: end
-            )
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                builder.add([distanceSample]) { success, error in
-                    if let error = error {
-                        continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume()
-                    }
-                }
-            }
-        }
-        
-        // Terminer la collection
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            builder.endCollection(withEnd: end) { success, error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume()
-                }
-            }
-        }
-        
-        // Finaliser le workout
-        let workout = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HKWorkout, Error>) in
-            builder.finishWorkout { workout, error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else if let workout = workout {
-                    continuation.resume(returning: workout)
-                } else {
-                    continuation.resume(throwing: NSError(domain: "HealthKitManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "Workout is nil"]))
-                }
-            }
-        }
-        
-        print("✅ Workout sauvegardé dans HealthKit: \(workout)")
-        
-        // Ajouter la route GPS si disponible
-        if !locations.isEmpty {
-            print("🗺️ Ajout de \(locations.count) points GPS au workout...")
-            
-            // Créer un nouveau routeBuilder pour ce workout
-            let workoutRouteBuilder = HKWorkoutRouteBuilder(healthStore: healthStore, device: .local())
-            
-            // Ajouter tous les points GPS
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                workoutRouteBuilder.insertRouteData(locations) { success, error in
-                    if let error = error {
-                        print("❌ Erreur ajout points GPS: \(error.localizedDescription)")
-                        continuation.resume(throwing: error)
-                    } else {
-                        print("✅ Points GPS ajoutés à la route")
-                        continuation.resume()
-                    }
-                }
-            }
-            
-            // Finaliser la route GPS
-            let route = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HKWorkoutRoute, Error>) in
-                workoutRouteBuilder.finishRoute(with: workout, metadata: nil) { route, error in
-                    if let error = error {
-                        print("❌ Erreur finalisation route: \(error.localizedDescription)")
-                        continuation.resume(throwing: error)
-                    } else if let route = route {
-                        print("✅ Route GPS finalisée et liée au workout")
-                        continuation.resume(returning: route)
-                    } else {
-                        continuation.resume(throwing: NSError(domain: "HealthKitManager", code: -2, userInfo: [NSLocalizedDescriptionKey: "Route is nil"]))
-                    }
-                }
-            }
-            
-            print("🗺️ Trace GPS sauvegardée: \(route)")
-        } else {
-            print("⚠️ Aucun point GPS à sauvegarder")
         }
     }
 }
