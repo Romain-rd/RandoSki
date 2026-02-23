@@ -36,10 +36,12 @@ struct PreActivityView: View {
                 
                 // Centre - Type d'activité
                 VStack(spacing: 8) {
-                    // Icône
-                    Image(systemName: "figure.skiing.downhill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.orange)
+                    // Logo
+                    Image("Logo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 40, height: 40)
+                        .clipShape(Circle())
                     
                     Text("Ski de Rando")
                         .font(.system(size: 18, weight: .semibold))
