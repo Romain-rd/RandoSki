@@ -4,7 +4,9 @@
       "WebFetch(domain:www.createwithswift.com)",
       "WebFetch(domain:gorillalogic.com)",
       "WebFetch(domain:brightdigit.com)",
-      "WebFetch(domain:sasq.ca)"
+      "WebFetch(domain:sasq.ca)",
+      "WebFetch(domain:crunchybagel.com)",
+      "WebFetch(domain:api.github.com)"
     ]
   }
 }

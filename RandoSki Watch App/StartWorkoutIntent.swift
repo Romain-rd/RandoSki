@@ -6,39 +6,100 @@
 //
 
 import AppIntents
-import SwiftUI
 
-@available(iOS 16.0, watchOS 9.0, *)
-struct StartWorkoutIntent: AppIntent {
+// MARK: - Workout Style (AppEnum)
+
+enum RandoSkiWorkoutStyle: String, AppEnum {
+    case skiDeRando = "skiDeRando"
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Type d'activité"
+
+    static var caseDisplayRepresentations: [RandoSkiWorkoutStyle: DisplayRepresentation] = [
+        .skiDeRando: DisplayRepresentation(
+            title: "Ski de Rando",
+            image: .init(systemName: "figure.skiing.downhill")
+        )
+    ]
+}
+
+// MARK: - Start Workout Intent
+
+/// Pour que le bouton Action fonctionne, l'app doit avoir `workout-processing`
+/// dans `WKBackgroundModes`, et `workoutStyle` doit être un `@Parameter`.
+struct RandoSkiStartWorkoutIntent: StartWorkoutIntent {
+
     static var title: LocalizedStringResource = "Démarrer RandoSki"
-    static var description = IntentDescription("Lance une session de ski/randonnée")
-    
-    static var openAppWhenRun: Bool = true
-    
+
+    static var openAppWhenRun: Bool { true }
+
+    @Parameter(title: "Activité")
+    var workoutStyle: RandoSkiWorkoutStyle
+
+    init() {
+        self.workoutStyle = .skiDeRando
+    }
+
+    init(style: RandoSkiWorkoutStyle) {
+        self.workoutStyle = style
+    }
+
+    static var suggestedWorkouts: [RandoSkiStartWorkoutIntent] {
+        [
+            RandoSkiStartWorkoutIntent(style: .skiDeRando)
+        ]
+    }
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(
+            title: "Ski de Rando",
+            image: .init(systemName: "figure.skiing.downhill")
+        )
+    }
+
     func perform() async throws -> some IntentResult {
-        // Ouvre directement l'app
-        return .result()
+        // L'app s'ouvre — l'utilisateur démarre manuellement
+        // Après le démarrage, le bouton Action sert à mettre en pause
+        return .result(actionButtonIntent: RandoSkiPauseWorkoutIntent())
     }
 }
 
-// Configuration pour le bouton Action et Siri
-@available(iOS 16.0, watchOS 9.0, *)
-struct RandoSkiAppShortcut: AppShortcutsProvider {
+// MARK: - Pause Workout Intent
+
+struct RandoSkiPauseWorkoutIntent: PauseWorkoutIntent {
+    static var title: LocalizedStringResource = "Pause RandoSki"
+
+    func perform() async throws -> some IntentResult {
+        // Après la pause, le bouton Action sert à reprendre
+        return .result(actionButtonIntent: RandoSkiResumeWorkoutIntent())
+    }
+}
+
+// MARK: - Resume Workout Intent
+
+struct RandoSkiResumeWorkoutIntent: ResumeWorkoutIntent {
+    static var title: LocalizedStringResource = "Reprendre RandoSki"
+
+    func perform() async throws -> some IntentResult {
+        // Après la reprise, le bouton Action sert à mettre en pause
+        return .result(actionButtonIntent: RandoSkiPauseWorkoutIntent())
+    }
+}
+
+// MARK: - App Shortcuts Provider
+
+struct RandoSkiAppShortcuts: AppShortcutsProvider {
+    static var shortcutTileColor: ShortcutTileColor { .orange }
+
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
-            intent: StartWorkoutIntent(),
+            intent: RandoSkiStartWorkoutIntent(),
             phrases: [
                 "Démarrer \(.applicationName)",
                 "Lance \(.applicationName)",
-                "Ouvre \(.applicationName)"
+                "Ski de rando avec \(.applicationName)"
             ],
-            shortTitle: "Démarrer",
+            shortTitle: "Ski de Rando",
             systemImageName: "figure.skiing.downhill"
         )
     }
-    
-    static var shortcutTileColor: ShortcutTileColor {
-        .orange
-    }
 }
-
