@@ -15,6 +15,8 @@ struct MainActivityView: View {
     @State private var heartRateSum: Double = 0
     @State private var heartRateSamples: Int = 0
     @State private var showingEndConfirmation = false
+    @State private var totalPausedTime: TimeInterval = 0
+    @State private var pauseStartTime: Date?
     
     let locationManager: LocationManager
     let healthKitManager: HealthKitManager
@@ -68,8 +70,9 @@ struct MainActivityView: View {
             }
             .onReceive(timer) { _ in
                 if !isPaused {
-                    duration = Date.now.timeIntervalSince(startDate)
-                    
+                    // Durée active = temps total - temps en pause cumulé
+                    duration = Date.now.timeIntervalSince(startDate) - totalPausedTime
+
                     // Suivre la FC max et moyenne
                     let currentHR = heartRate
                     if currentHR > maxHeartRate {
@@ -84,10 +87,16 @@ struct MainActivityView: View {
             // La session HKWorkoutSession est déjà démarrée dans ContentView
             // La collecte de données (FC, calories, distance) est automatique via HKLiveWorkoutDataSource
             .onChange(of: healthKitManager.isPaused) { _, newValue in
-                // Synchroniser le GPS quand la pause vient du bouton Action (pas de l'UI)
                 if newValue {
+                    // Pause : mémoriser le début de la pause et arrêter le GPS
+                    pauseStartTime = Date.now
                     locationManager.pauseTracking()
                 } else {
+                    // Reprise : cumuler le temps de pause écoulé et reprendre le GPS
+                    if let start = pauseStartTime {
+                        totalPausedTime += Date.now.timeIntervalSince(start)
+                        pauseStartTime = nil
+                    }
                     locationManager.resumeTracking()
                 }
             }
