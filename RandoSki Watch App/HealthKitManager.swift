@@ -170,14 +170,36 @@ class HealthKitManager: NSObject {
 
     /// Met en pause la session d'exercice
     func pauseWorkoutSession() {
-        workoutSession?.pause()
-        print("⏸️ Session workout en pause")
+        guard let session = workoutSession else {
+            print("⚠️ Impossible de mettre en pause : pas de session active")
+            return
+        }
+        
+        guard isWorkoutActive && !isPaused else {
+            print("⚠️ Session déjà en pause ou inactive")
+            return
+        }
+        
+        print("⏸️ Demande de pause de la session workout...")
+        session.pause()
+        // L'état sera mis à jour via HKWorkoutSessionDelegate
     }
 
     /// Reprend la session d'exercice
     func resumeWorkoutSession() {
-        workoutSession?.resume()
-        print("▶️ Session workout reprise")
+        guard let session = workoutSession else {
+            print("⚠️ Impossible de reprendre : pas de session active")
+            return
+        }
+        
+        guard isWorkoutActive && isPaused else {
+            print("⚠️ Session n'est pas en pause ou inactive")
+            return
+        }
+        
+        print("▶️ Demande de reprise de la session workout...")
+        session.resume()
+        // L'état sera mis à jour via HKWorkoutSessionDelegate
     }
 
     /// Termine la session, sauvegarde le workout et la route GPS
@@ -292,25 +314,62 @@ class HealthKitManager: NSObject {
 // MARK: - HKWorkoutSessionDelegate
 
 extension HealthKitManager: HKWorkoutSessionDelegate {
+    /// Appelé automatiquement par HealthKit lors de changements d'état
+    /// Détecte TOUTES les pauses : bouton Action, appels entrants, interruptions système, etc.
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {
         DispatchQueue.main.async { [weak self] in
+            // Log détaillé pour diagnostic
+            let fromStateStr = self?.stateDescription(fromState) ?? "unknown"
+            let toStateStr = self?.stateDescription(toState)
+            print("🔄 Changement d'état workout: \(fromStateStr) → \(toStateStr ?? "unknown")")
+            
             switch toState {
             case .running:
                 self?.isPaused = false
-                print("▶️ Session état: running")
+                print("▶️ Session état: RUNNING (workout actif)")
+                
             case .paused:
                 self?.isPaused = true
-                print("⏸️ Session état: paused")
+                print("⏸️ Session état: PAUSED (pause système ou manuelle)")
+                
             case .ended:
-                print("🏁 Session état: ended")
-            default:
-                print("ℹ️ Session état: \(toState.rawValue)")
+                self?.isPaused = false
+                self?.isWorkoutActive = false
+                print("🏁 Session état: ENDED (workout terminé)")
+                
+            case .prepared:
+                print("🔧 Session état: PREPARED (en préparation)")
+                
+            case .stopped:
+                self?.isWorkoutActive = false
+                print("🛑 Session état: STOPPED (arrêté)")
+                
+            @unknown default:
+                print("⚠️ Session état inconnu: \(toState.rawValue)")
             }
         }
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
         print("❌ Erreur session workout: \(error.localizedDescription)")
+        DispatchQueue.main.async { [weak self] in
+            // Marquer comme inactif en cas d'erreur
+            self?.isWorkoutActive = false
+            self?.isPaused = false
+        }
+    }
+    
+    /// Convertit un état HKWorkoutSessionState en description lisible
+    private func stateDescription(_ state: HKWorkoutSessionState) -> String {
+        switch state {
+        case .notStarted: return "notStarted"
+        case .prepared: return "prepared"
+        case .running: return "running"
+        case .paused: return "paused"
+        case .stopped: return "stopped"
+        case .ended: return "ended"
+        @unknown default: return "unknown(\(state.rawValue))"
+        }
     }
 }
 

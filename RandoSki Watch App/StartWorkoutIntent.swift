@@ -57,8 +57,33 @@ struct RandoSkiStartWorkoutIntent: StartWorkoutIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        // L'app s'ouvre — l'utilisateur démarre manuellement
-        // Après le démarrage, le bouton Action sert à mettre en pause
+        print("🎯 Intent Démarrage reçu")
+        
+        // ✅ IMPORTANT : Démarrer la session AVANT de retourner
+        // pour que le système puisse enregistrer la session pour le bouton Action
+        do {
+            try await HealthKitManager.shared.startWorkoutSession()
+            print("✅ Session HealthKit démarrée")
+            
+            // Démarrer aussi le GPS
+            await MainActor.run {
+                LocationManager.shared.startTracking()
+                print("✅ GPS démarré")
+            }
+            
+            // ⏱️ IMPORTANT : Attendre plus longtemps pour que la session s'enregistre
+            // Le message "Got no sessions back" apparaît car le système cherche trop tôt
+            try await Task.sleep(nanoseconds: 1_500_000_000) // 1.5 secondes
+            
+            print("✅ Intent Démarrage prêt - Bouton Action configuré pour Pause")
+            
+        } catch {
+            print("❌ Erreur démarrage session: \(error.localizedDescription)")
+            throw error
+        }
+        
+        // L'app s'ouvre et la session est active
+        // Le bouton Action sert maintenant à mettre en pause
         return .result(actionButtonIntent: RandoSkiPauseWorkoutIntent())
     }
 }
@@ -69,10 +94,20 @@ struct RandoSkiPauseWorkoutIntent: PauseWorkoutIntent {
     static var title: LocalizedStringResource = "Pause RandoSki"
 
     func perform() async throws -> some IntentResult {
-        await MainActor.run {
+        print("🎮 Intent Pause reçu du bouton Action")
+        
+        // Exécuter la pause en arrière-plan (ne pas bloquer watchOS)
+        Task { @MainActor in
+            print("⏸️ Exécution de la pause...")
             HealthKitManager.shared.pauseWorkoutSession()
             LocationManager.shared.pauseTracking()
+            print("✅ Pause exécutée")
         }
+        
+        print("✅ Intent Pause répondu au système")
+        
+        // ✅ IMPORTANT : Retourner la réponse IMMÉDIATEMENT au système
+        // pour éviter le timeout de 2 minutes
         return .result(actionButtonIntent: RandoSkiResumeWorkoutIntent())
     }
 }
@@ -83,10 +118,19 @@ struct RandoSkiResumeWorkoutIntent: ResumeWorkoutIntent {
     static var title: LocalizedStringResource = "Reprendre RandoSki"
 
     func perform() async throws -> some IntentResult {
-        await MainActor.run {
+        print("🎮 Intent Reprise reçu du bouton Action")
+        
+        // Exécuter la reprise en arrière-plan (ne pas bloquer watchOS)
+        Task { @MainActor in
+            print("▶️ Exécution de la reprise...")
             HealthKitManager.shared.resumeWorkoutSession()
             LocationManager.shared.resumeTracking()
+            print("✅ Reprise exécutée")
         }
+        
+        print("✅ Intent Reprise répondu au système")
+        
+        // ✅ IMPORTANT : Retourner la réponse IMMÉDIATEMENT au système
         return .result(actionButtonIntent: RandoSkiPauseWorkoutIntent())
     }
 }

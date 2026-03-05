@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import AppIntents
 
 enum WorkoutState {
     case preActivity
