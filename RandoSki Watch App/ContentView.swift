@@ -21,7 +21,7 @@ struct ContentView: View {
     @State private var startDate: Date?
     
     var body: some View {
-        Group {
+        let content = Group {
             switch workoutState {
             case .preActivity:
                 PreActivityView(
@@ -58,6 +58,18 @@ struct ContentView: View {
             }
         }
         .ignoresSafeArea(.all) // Maximise l'espace disponible
+        
+        Group {
+            if workoutState == .active {
+                if #available(watchOS 11.0, *) {
+                    content.handGestureShortcut(.primaryAction)
+                } else {
+                    content
+                }
+            } else {
+                content
+            }
+        }
         .onAppear {
             // Demander les autorisations au lancement
             Task {
