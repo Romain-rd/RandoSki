@@ -50,18 +50,22 @@ struct PreActivityView: View {
                     // Statut GPS - PLUS VISIBLE
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(locationManager.isAuthorized ? .green : .orange)
+                            .fill(locationManager.currentLocation != nil ? .green : .orange)
                             .frame(width: 10, height: 10)
                         
-                        Text(locationManager.isAuthorized ? "GPS Prêt" : "Attente GPS")
+                        Text(locationManager.currentLocation != nil ? "GPS Prêt" : "Recherche GPS...")
                             .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(locationManager.isAuthorized ? .green : .orange)
+                            .foregroundStyle(locationManager.currentLocation != nil ? .green : .orange)
                     }
                     .opacity(isGPSReady ? 1 : 0.3)
                     
                     // Précision GPS (si disponible)
-                    if locationManager.isAuthorized && locationManager.currentLocation != nil {
+                    if locationManager.currentLocation != nil {
                         Text("±\(Int(locationManager.horizontalAccuracy))m")
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(.secondary)
+                    } else if locationManager.isAuthorized {
+                        Text("Démarrage possible")
                             .font(.system(size: 11, weight: .regular))
                             .foregroundStyle(.secondary)
                     }
@@ -80,13 +84,13 @@ struct PreActivityView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 24))
                 }
                 .buttonStyle(.plain)
-                // Toujours actif sur simulateur, vérifie HealthKit et GPS sur device réel
+                // Seul HealthKit est obligatoire, le GPS peut être acquis après le démarrage
                 #if targetEnvironment(simulator)
                 .disabled(false)
                 .opacity(1)
                 #else
-                .disabled(!healthKitManager.isAuthorized || !locationManager.isAuthorized)
-                .opacity((healthKitManager.isAuthorized && locationManager.isAuthorized) ? 1 : 0.5)
+                .disabled(!healthKitManager.isAuthorized)
+                .opacity(healthKitManager.isAuthorized ? 1 : 0.5)
                 #endif
             }
             .padding()
